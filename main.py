@@ -1,8 +1,8 @@
 import os
 import sys
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from itertools import accumulate, compress, repeat
-from operator import add, and_, ge, le, sub
+from operator import add, and_, ge, itemgetter, le, sub
 
 
 def _solve_cap_dp(items, W):
@@ -297,6 +297,39 @@ def _solve_small(items, W):
     return best
 
 
+def _best_swap(items, b, slack, n):
+    """Return max(0, max(vj - vi)) over taken i in [max(0, b-40), b) and
+    untaken j in [b, min(n, b+200)) satisfying wj <= slack + wi.
+
+    Computes the same optimum as the O(|i| * |j|) double loop in
+    O((|i| + |j|) log |i|) by sorting taken items by weight, precomputing
+    suffix-minimum values, and running one bisect_left per untaken item.
+    """
+    i_start = b - 40 if b > 40 else 0
+    j_end = b + 200 if b + 200 < n else n
+    i_by_w = sorted(items[i_start:b], key=itemgetter(1))
+    m = len(i_by_w)
+    if m == 0:
+        return 0
+    iws = [w for _, w, _ in i_by_w]
+    suf = [0] * m
+    cur = i_by_w[m - 1][2]
+    suf[m - 1] = cur
+    for k in range(m - 2, -1, -1):
+        v = i_by_w[k][2]
+        if v < cur:
+            cur = v
+        suf[k] = cur
+    best_extra = 0
+    for _, wj, vj in items[b:j_end]:
+        idx = bisect_left(iws, wj - slack)
+        if idx < m:
+            diff = vj - suf[idx]
+            if diff > best_extra:
+                best_extra = diff
+    return best_extra
+
+
 def _solve_usable(items, W):
     n = len(items)
     if n <= 12:
@@ -349,18 +382,7 @@ def _solve_usable(items, W):
                 core_a(item)
 
         if len(core) > 16 and b > 0 and n <= 600:
-            best_extra = 0
-            i_start = b - 40 if b > 40 else 0
-            j_end = b + 200 if b + 200 < n else n
-            for i in range(b - 1, i_start - 1, -1):
-                _, wi, vi = items[i]
-                cap_i = slack + wi
-                for j in range(b, j_end):
-                    _, wj, vj = items[j]
-                    if wj <= cap_i:
-                        diff = vj - vi
-                        if diff > best_extra:
-                            best_extra = diff
+            best_extra = _best_swap(items, b, slack, n)
             if cv + best_extra > L:
                 L = cv + best_extra
                 margin = P * slack - Q * (L - cv + 1)
@@ -404,18 +426,7 @@ def _solve_usable(items, W):
 
         if len(core) > 16 and b > 0 and n <= 600:
             slack = W - cw
-            best_extra = 0
-            i_start = b - 40 if b > 40 else 0
-            j_end = b + 200 if b + 200 < n else n
-            for i in range(b - 1, i_start - 1, -1):
-                _, wi, vi = items[i]
-                cap_i = slack + wi
-                for j in range(b, j_end):
-                    _, wj, vj = items[j]
-                    if wj <= cap_i:
-                        diff = vj - vi
-                        if diff > best_extra:
-                            best_extra = diff
+            best_extra = _best_swap(items, b, slack, n)
             if cv + best_extra > L:
                 L = cv + best_extra
                 margin = base_ub_num - Q * (L + 1)
@@ -509,15 +520,14 @@ def solve_bytes(raw):
             singles = [0] * (W + 1)
             if max(ws) <= W:
                 for w, v in zip(ws, vs):
-                    if v:
-                        if w > half:
-                            if v > singles[w]:
-                                singles[w] = v
-                        else:
-                            buckets[w].append(v)
+                    if w > half:
+                        if v > singles[w]:
+                            singles[w] = v
+                    else:
+                        buckets[w].append(v)
             else:
                 for w, v in zip(ws, vs):
-                    if w <= W and v:
+                    if w <= W:
                         if w > half:
                             if v > singles[w]:
                                 singles[w] = v
